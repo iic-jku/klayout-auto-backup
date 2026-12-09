@@ -21,8 +21,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import *
 
-from klayout_plugin_utils.debugging import debug, Debugging
-
 
 @dataclass
 class SidecarInfo:
@@ -32,67 +30,50 @@ class SidecarInfo:
 
 
 class SidecarPathUtils:
-    # ---------------------------------------------------------------------------
-    # Sidecar file mapping
-    # ---------------------------------------------------------------------------
-    # Maps a compound main-file suffix to a list of companion (sidecar) suffixes
-    # that must be backed up alongside it.  All suffixes are compared
-    # case-insensitively.  The dict is ordered longest-suffix-first so that
-    # e.g. ".klay.gds.gz" is matched before ".gds.gz".
-    #
-    # Sources:  https://github.com/iic-jku/klayout-library-manager
-    #
-    SIDECAR_SUFFIX_MAP: Dict[str, List[str]] = {
-        # KLayout Library-Manager compound formats
-        '.klay.gds':    ['.klay.klib'],
-        '.klay.gds.gz': ['.klay.klib'],
-        '.klay.oas':    ['.klay.klib'],
-        '.klay.oas.gz': ['.klay.klib'],
-        '.klay.txt':    ['.klay.klib'],   # GDS-II text format
-        '.klay.txt.gz': ['.klay.klib'],
-    }
-    
-    # Pre-sorted by descending suffix length so greedy matching works correctly.
-    _SIDECAR_SUFFIXES_SORTED: List[Tuple[str, List[str]]] = sorted(
-        SIDECAR_SUFFIX_MAP.items(),
-        key=lambda item: len(item[0]),
-        reverse=True,
+    # Longest first so compressed compound formats retain the full layout suffix.
+    HIERARCHICAL_LAYOUT_SUFFIXES: Tuple[str, ...] = (
+        '.klay.gds.gz', '.klay.oas.gz', '.klay.txt.gz',
+        '.klay.gds', '.klay.oas', '.klay.txt',
     )
-    
+
     @staticmethod
-    def _match_compound_suffix(path: Path) -> Optional[Tuple[str, str, List[str]]]:
-        """Try to match *path* against the sidecar suffix map.
-    
-        Returns ``(stem, matched_suffix, sidecar_suffixes)`` on success,
-        or ``None`` if the file name does not match any known compound suffix.
-        """
+    def _match_compound_suffix(path: Path) -> Optional[Tuple[str, str]]:
         name_lower = path.name.lower()
-        for main_suffix, sidecar_suffixes in SidecarPathUtils._SIDECAR_SUFFIXES_SORTED:
-            if name_lower.endswith(main_suffix):
-                stem = path.name[: len(path.name) - len(main_suffix)]
-                return stem, main_suffix, sidecar_suffixes
+        for suffix in SidecarPathUtils.HIERARCHICAL_LAYOUT_SUFFIXES:
+            if name_lower.endswith(suffix):
+                stem = path.name[:-len(suffix)]
+                return stem, path.name[len(stem):]
         return None
-    
+
     @staticmethod
     def get_sidecar_paths(layout_path: Path) -> List[SidecarInfo]:
-        """Return sidecar paths and their suffixes for *layout_path*.
-    
-        Returns an empty list when the file format has no known sidecars.
+        """Return Library Manager's companion path and its backup suffix.
+
+        Library Manager replaces only the final suffix with ``.klib``. For
+        ``design.klay.gds.gz`` the companion is ``design.klay.gds.klib``.
+        Preserve the original filename's case on case-sensitive filesystems.
         """
         match = SidecarPathUtils._match_compound_suffix(layout_path)
         if match is None:
             return []
-        stem, _main_suffix, sidecar_suffixes = match
-        parent = layout_path.parent
-        return [
-            SidecarInfo(path=parent / (stem + s), suffix=s)
-            for s in sidecar_suffixes
-        ]
-    
+        stem, _suffix = match
+        # Same naming contract as Library Manager's LayoutFileSet.lib_path.
+        sidecar_path = layout_path.with_suffix('.klib')
+        return [SidecarInfo(path=sidecar_path,
+                            suffix=sidecar_path.name[len(stem):])]
+
+    @staticmethod
+    def compound_suffix(path: Path) -> str:
+        """Return the hierarchical suffix, or the original suffixes for other files."""
+        match = SidecarPathUtils._match_compound_suffix(path)
+        if match is not None:
+            return match[1]
+        return ''.join(path.suffixes)
+
     @staticmethod
     def compound_stem(path: Path) -> str:
         """Return the file stem with compound suffixes (like ``.klay.gds``) stripped.
-    
+
         Falls back to splitting on the first dot for unknown formats.
         """
         match = SidecarPathUtils._match_compound_suffix(path)

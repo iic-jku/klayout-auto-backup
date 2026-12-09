@@ -57,7 +57,7 @@ class LayoutFileFormat(StrEnum):
 
     def suffix(self, original_layout_path: Path) -> str:
         if self == LayoutFileFormat.SAME_AS_SOURCE:
-                return ''.join(original_layout_path.suffixes)
+                return SidecarPathUtils.compound_suffix(original_layout_path)
         elif self == LayoutFileFormat.GDS_BINARY:
                 return '.gds'
         elif self == LayoutFileFormat.GDS_BINARY_GZ:
